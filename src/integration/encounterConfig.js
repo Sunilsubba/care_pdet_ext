@@ -14,17 +14,20 @@
     apiPathPrefix: "/api/v1/",
     encounterApiPath: "/api/v1/encounter/",
 
-    // Route patterns for the encounters section across Care deployments:
-    // - All Encounters list & patient-centric tabs: /facility/:id/encounters...
-    // - Individual encounter view: /facility/:id/patient/:id/encounter/:id...
+    // Route patterns for the encounters section across Care 3.0 & 3.1+:
+    // - All Encounters list: /facility/:id/encounters...
+    // - Care 3.1+ encounter view: /facility/:id/patient/:id/encounter/:id...
+    // - Care 3.0 encounter view: /facility/:id/encounter/:id/...
     encounterPathPatterns: [
       /^\/facility\/[^/]+\/encounters(?:\/|$)/i,
       /^\/facility\/[^/]+\/patient\/[^/]+\/encounter(?:\/|$)/i,
+      /^\/facility\/[^/]+\/encounter\/[^/]+(?:\/|$)/i,
     ],
 
-    // Routes explicitly excluded even though they live under /encounters/.
+    // Routes explicitly excluded even though they live under encounter paths.
     excludedPathPatterns: [
       /^\/facility\/[^/]+\/encounters\/locations(?:\/|$)/i,
+      /^\/facility\/[^/]+\/encounter\/[^/]+\/prescriptions\/print(?:\/|$)/i,
     ],
 
     // Optional DOM selector fallback if a future route does not change the URL.

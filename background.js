@@ -11,9 +11,11 @@ const ALLOWED_API_PATHS = new Set(["/api/v1/encounter/"]);
 const ENCOUNTER_PATH_PATTERNS = [
   /^\/facility\/[^/]+\/encounters(?:\/|$)/i,
   /^\/facility\/[^/]+\/patient\/[^/]+\/encounter(?:\/|$)/i,
+  /^\/facility\/[^/]+\/encounter\/[^/]+(?:\/|$)/i,
 ];
 const EXCLUDED_PATH_PATTERNS = [
   /^\/facility\/[^/]+\/encounters\/locations(?:\/|$)/i,
+  /^\/facility\/[^/]+\/encounter\/[^/]+\/prescriptions\/print(?:\/|$)/i,
 ];
 const REQUEST_TIMEOUT_MS = 30000;
 

@@ -170,11 +170,22 @@
       }
     }
 
+    // Care 3.1+ returns `year_of_birth` as an integer (e.g. 1990), while
+    // Care 3.0's PatientListSpec types it as a date string (e.g. "1990-01-01").
+    let birthYear = null;
     if (
       typeof patient.year_of_birth === "number" &&
       Number.isFinite(patient.year_of_birth)
     ) {
-      const age = today.year - patient.year_of_birth;
+      birthYear = patient.year_of_birth;
+    } else if (typeof patient.year_of_birth === "string") {
+      const yobMatch = /^(\d{4})(?:$|-)/.exec(patient.year_of_birth.trim());
+      if (yobMatch) {
+        birthYear = Number(yobMatch[1]);
+      }
+    }
+    if (birthYear != null) {
+      const age = today.year - birthYear;
       return age >= 0 ? age : null;
     }
 
