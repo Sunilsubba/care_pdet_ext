@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "TeleICU Assistant \u2014 Draft",
+  "version": "0.2.0",
+  "description": "API-first Patient Analytics module for TeleICU encounters.",
+  "permissions": [
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "https://teleicuapi.ohc.network/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://teleicu.ohc.network/*"
+      ],
+      "js": [
+        "src/integration/encounterConfig.js",
+        "src/integration/encounterDetector.js",
+        "src/data/field-mapping.js",
+        "src/data/analytics.js",
+        "src/integration/encounterApi.js",
+        "src/ui/floatingPanel.js",
+        "src/ui/floatingButton.js",
+        "src/content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Open TeleICU Assistant",
+    "default_popup": "popup.html"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {}
+}

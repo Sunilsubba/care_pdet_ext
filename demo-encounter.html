@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TeleICU Preview — Encounter Route Test</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .preview-shell { max-width: 820px; margin: 0 auto; padding: 28px 20px 96px; }
+    .preview-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 18px; padding: 10px 14px;
+      border: 1px solid #d1fae5; border-radius: var(--radius);
+      background: var(--primary-50); color: var(--primary-800); font-size: 12px; font-weight: 600;
+    }
+    .preview-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+    .preview-tab {
+      padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--background); color: var(--muted-foreground);
+      font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .preview-tab:hover { background: var(--muted-background); }
+    .preview-tab[aria-current="page"] {
+      border-color: var(--primary-800); background: var(--primary-800); color: #ffffff;
+    }
+    .route-readout {
+      font-family: var(--font-mono); font-size: 12px; color: var(--soft-foreground);
+      padding: 8px 10px; border-radius: 8px; background: var(--muted-background);
+      border: 1px solid var(--border);
+    }
+    .state-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .state-pill {
+      padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 650;
+      border: 1px solid var(--border); background: var(--soft-background); color: var(--soft-foreground);
+    }
+    .state-pill[data-active="true"] {
+      border-color: #a7f3d0; background: var(--primary-50); color: var(--primary-800);
+    }
+  </style>
+</head>
+<body>
+  <main class="preview-shell">
+    <div class="preview-banner" role="note">
+      <span>SYNTHETIC UI PREVIEW — Not connected to TeleICU or patient data</span>
+      <span class="draft-tag">DEMO</span>
+    </div>
+
+    <p class="eyebrow">NAVIGATION TEST</p>
+    <h1>Encounter-only floating button</h1>
+    <p class="muted">
+      Switch sections below to simulate SPA navigation. The round emerald button in the bottom-right corner should appear only on the <strong>Encounter</strong> route and hide everywhere else.
+    </p>
+
+    <nav class="preview-nav" aria-label="Simulated application sections">
+      <button type="button" class="preview-tab" data-route="#/overview">Overview</button>
+      <button type="button" class="preview-tab" data-route="#/patients">Patients</button>
+      <button type="button" class="preview-tab" data-route="#/encounter/demo-001">Encounter (demo)</button>
+    </nav>
+
+    <section class="panel" aria-live="polite">
+      <div class="state-row">
+        <div>
+          <p class="eyebrow">CURRENT SECTION</p>
+          <h2 id="section-title">Overview</h2>
+        </div>
+        <span id="button-state-pill" class="state-pill" data-active="false">Button hidden</span>
+      </div>
+      <p id="section-description" class="muted"></p>
+      <p style="margin-top: 12px;" class="route-readout">Simulated route: <span id="route-text">#/overview</span></p>
+    </section>
+  </main>
+
+  <script src="src/integration/encounterConfig.js"></script>
+  <script src="src/integration/encounterDetector.js"></script>
+  <script src="src/data/field-mapping.js"></script>
+  <script src="src/data/analytics.js"></script>
+  <script src="src/integration/encounterApi.js"></script>
+  <script src="src/ui/floatingPanel.js"></script>
+  <script src="src/ui/floatingButton.js"></script>
+  <script src="src/content.js"></script>
+  <script src="demo-encounter.js"></script>
+</body>
+</html>
