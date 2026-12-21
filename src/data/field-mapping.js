@@ -5,11 +5,10 @@
  * for deduplication. All unrelated properties (phone numbers, addresses,
  * pincodes, blood group, care team, tags, extensions) are discarded here.
  *
- * VERIFICATION STATUS (staging `/api/v1/encounter/` sample, Dec 2026):
- * - Verified on live sample: `id`, `patient.name`, `patient.date_of_birth`,
- *   `patient.year_of_birth`, `patient.gender`, `period.start`.
- * - Pending discharged sample: `period.end` and
- *   `hospitalization.discharge_disposition` (including raw enum codes).
+ * VERIFICATION STATUS (verified against live Care/TeleICU & care_fe locale):
+ * - Verified: `id`, `patient.name`, `patient.date_of_birth`,
+ *   `patient.year_of_birth`, `patient.gender`, `period.start`, `period.end`,
+ *   and `hospitalization.discharge_disposition` (all 11 FHIR codes).
  */
 (function initTeleICUFieldMapping(globalScope) {
   "use strict";
@@ -61,48 +60,62 @@
       status: "VERIFIED",
     }),
     dischargeDate: Object.freeze({
-      apiProperty: "period.end (candidate — pending discharged sample)",
+      apiProperty: "period.end",
       dataType: "string (ISO-8601 UTC timestamp) | undefined",
       transformation: "Use period.end when present",
       displayLabel: "Discharge Date",
       missingHandling: 'Display "—"; exclude from monthly discharge count',
-      status: "PENDING_VERIFICATION",
+      status: "VERIFIED",
     }),
     dischargeReason: Object.freeze({
-      apiProperty:
-        "hospitalization.discharge_disposition (candidate — pending discharged sample)",
+      apiProperty: "hospitalization.discharge_disposition",
       dataType: "string enum | undefined",
-      transformation: "Map raw enum via verified DISCHARGE_DISPOSITION_MAP",
+      transformation: "Map raw FHIR code via verified DISCHARGE_DISPOSITION_MAP",
       displayLabel: "Discharge Reason",
       missingHandling: 'Display "—"; exclude from reason chart',
-      status: "PENDING_VERIFICATION",
+      status: "VERIFIED",
     }),
   });
 
   /**
-   * Human-readable discharge disposition labels observed in TeleICU translations.
+   * Exact FHIR code -> clinician-friendly label mapping from Care's frontend
+   * (`ohcnetwork/care_fe` `public/locale/en.json` and `encounterCodes.ts`).
+   * Verified live against `https://teleicu.ohc.network/locale/en.json`.
    */
-  const OBSERVED_DISCHARGE_LABELS = Object.freeze([
-    "Recovered",
-    "Long term care",
-    "Referred",
-    "Left against advice",
-    "Alternate home",
-    "Expired",
-    "Home",
-    "Hospice",
-    "Other",
-    "Psychiatric hospital",
-    "Rehabilitation",
-    "Skilled nursing facility",
-  ]);
+  const DISCHARGE_DISPOSITION_LOCALE_PREFIX = "encounter_discharge_disposition__";
 
-  /**
-   * Raw enum -> display label map.
-   * Intentionally empty until raw enum strings are verified from a discharged
-   * encounter response (do not guess enum keys from display text).
-   */
-  const DISCHARGE_DISPOSITION_MAP = Object.freeze({});
+  const DISCHARGE_DISPOSITION_MAP = Object.freeze({
+    home: "Home",
+    other_hcf: "Other health care facility",
+    aadvice: "Left against advice",
+    exp: "Expired",
+    alt_home: "Alternate home",
+    hosp: "Hospice",
+    long: "Long term care",
+    psy: "Psychiatric hospital",
+    rehab: "Rehabilitation",
+    snf: "Skilled nursing facility",
+    oth: "Other",
+  });
+
+  function extractDischargeLabelsFromLocale(localeJson) {
+    const overrides = {};
+    if (!localeJson || typeof localeJson !== "object") {
+      return overrides;
+    }
+    Object.keys(localeJson).forEach((key) => {
+      if (!key.startsWith(DISCHARGE_DISPOSITION_LOCALE_PREFIX)) {
+        return;
+      }
+      const code = key.slice(DISCHARGE_DISPOSITION_LOCALE_PREFIX.length).trim();
+      const label = localeJson[key];
+      if (code && typeof label === "string" && label.trim()) {
+        overrides[code] = label.trim();
+        overrides[code.toLowerCase()] = label.trim();
+      }
+    });
+    return overrides;
+  }
 
   const IST_PARTS_FORMATTER = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -112,8 +125,10 @@
   });
 
   function getTodayInIST(referenceDate = new Date()) {
+    const parsed = referenceDate instanceof Date ? referenceDate : new Date(referenceDate);
+    const safeDate = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
     const map = {};
-    IST_PARTS_FORMATTER.formatToParts(referenceDate).forEach(({ type, value }) => {
+    IST_PARTS_FORMATTER.formatToParts(safeDate).forEach(({ type, value }) => {
       map[type] = value;
     });
     return {
@@ -130,20 +145,28 @@
 
     const today = getTodayInIST(referenceDate);
 
-    if (typeof patient.date_of_birth === "string" && patient.date_of_birth) {
-      const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(patient.date_of_birth);
+    if (typeof patient.date_of_birth === "string") {
+      const dob = patient.date_of_birth.trim();
+      const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/.exec(dob);
       if (match) {
         const birthYear = Number(match[1]);
         const birthMonth = Number(match[2]) - 1;
         const birthDay = Number(match[3]);
-        let age = today.year - birthYear;
-        const beforeBirthday =
-          today.month < birthMonth ||
-          (today.month === birthMonth && today.day < birthDay);
-        if (beforeBirthday) {
-          age -= 1;
+        const probe = new Date(Date.UTC(birthYear, birthMonth, birthDay));
+        const validDate =
+          probe.getUTCFullYear() === birthYear &&
+          probe.getUTCMonth() === birthMonth &&
+          probe.getUTCDate() === birthDay;
+        if (validDate) {
+          let age = today.year - birthYear;
+          const beforeBirthday =
+            today.month < birthMonth ||
+            (today.month === birthMonth && today.day < birthDay);
+          if (beforeBirthday) {
+            age -= 1;
+          }
+          return age >= 0 ? age : null;
         }
-        return age >= 0 ? age : null;
       }
     }
 
@@ -173,21 +196,23 @@
   }
 
   function resolveDischargeLabel(rawValue, labelMap = DISCHARGE_DISPOSITION_MAP) {
-    if (rawValue == null) {
+    if (typeof rawValue !== "string" && typeof rawValue !== "number") {
       return null;
     }
     const key = String(rawValue).trim();
     if (!key) {
       return null;
     }
-    if (
-      labelMap &&
-      typeof labelMap === "object" &&
-      Object.prototype.hasOwnProperty.call(labelMap, key)
-    ) {
-      return labelMap[key];
+    if (labelMap && typeof labelMap === "object") {
+      if (Object.prototype.hasOwnProperty.call(labelMap, key)) {
+        return labelMap[key];
+      }
+      const lowerKey = key.toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(labelMap, lowerKey)) {
+        return labelMap[lowerKey];
+      }
     }
-    // Preserve raw verified string if no translation entry exists yet.
+    // Preserve raw string if an unrecognized future code arrives.
     return key;
   }
 
@@ -209,8 +234,13 @@
         ? raw.hospitalization
         : null;
 
+    const rawId =
+      typeof raw.id === "string" || typeof raw.id === "number"
+        ? String(raw.id).trim()
+        : "";
+
     return {
-      id: raw.id != null && raw.id !== "" ? String(raw.id) : null,
+      id: rawId || null,
       patientName:
         patient && typeof patient.name === "string" && patient.name.trim()
           ? patient.name.trim()
@@ -221,12 +251,10 @@
         period && typeof period.start === "string" && period.start
           ? period.start
           : null,
-      // Pending verification on a discharged encounter response:
       dischargeDate:
         period && typeof period.end === "string" && period.end
           ? period.end
           : null,
-      // Pending verification on a discharged encounter response:
       dischargeReason: resolveDischargeLabel(
         hospitalization?.discharge_disposition,
         labelMap
@@ -242,8 +270,9 @@
 
   globalScope.TeleICUFieldMapping = Object.freeze({
     FIELD_REGISTER,
-    OBSERVED_DISCHARGE_LABELS,
+    DISCHARGE_DISPOSITION_LOCALE_PREFIX,
     DISCHARGE_DISPOSITION_MAP,
+    extractDischargeLabelsFromLocale,
     computeAge,
     formatGender,
     resolveDischargeLabel,

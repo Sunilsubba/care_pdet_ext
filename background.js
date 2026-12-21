@@ -1,89 +1,151 @@
 /**
- * MV3 service worker for TeleICU Assistant.
+ * MV3 service worker for ICU ADT Data.
  *
- * - Opens Chrome's side panel when requested by the floating overlay.
- * - Proxies authorized GET requests to the approved TeleICU API origin
- *   (`https://teleicuapi.ohc.network`) so cross-origin session cookies and
- *   Bearer tokens work cleanly under MV3 host_permissions without CORS errors.
+ * - Proxies authorized read-only GET requests strictly to `/api/v1/encounter/`
+ *   for active Care / TeleICU encounter tabs on any deployment origin, so
+ *   cross-origin API subdomains work cleanly without CORS errors.
  * - Never logs URLs, tokens, headers, or patient data.
  */
 
-const ALLOWED_API_ORIGINS = new Set(["https://teleicuapi.ohc.network"]);
+const ALLOWED_API_PATHS = new Set(["/api/v1/encounter/"]);
+const ENCOUNTER_PATH_PATTERNS = [
+  /^\/facility\/[^/]+\/encounters(?:\/|$)/i,
+  /^\/facility\/[^/]+\/patient\/[^/]+\/encounter(?:\/|$)/i,
+];
+const EXCLUDED_PATH_PATTERNS = [
+  /^\/facility\/[^/]+\/encounters\/locations(?:\/|$)/i,
+];
+const REQUEST_TIMEOUT_MS = 30000;
+
+function parseHttpUrl(raw) {
+  if (typeof raw !== "string" || !raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed;
+  } catch (_err) {
+    return null;
+  }
+}
+
+function isEncounterTabSender(sender) {
+  if (sender?.id !== chrome.runtime.id) {
+    return null;
+  }
+  const senderUrl = parseHttpUrl(sender.tab?.url || sender.url);
+  if (!senderUrl) {
+    return null;
+  }
+  const pathname = senderUrl.pathname;
+  if (EXCLUDED_PATH_PATTERNS.some((pattern) => pattern.test(pathname))) {
+    return null;
+  }
+  if (!ENCOUNTER_PATH_PATTERNS.some((pattern) => pattern.test(pathname))) {
+    return null;
+  }
+  return senderUrl;
+}
 
 chrome.runtime.onInstalled.addListener(() => {
   // No background polling or scraping enabled.
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (sender?.id !== chrome.runtime.id) {
+  if (message?.type !== "TELEICU_API_GET") {
     return false;
   }
 
-  if (message?.type === "OPEN_SIDE_PANEL") {
-    (async () => {
-      try {
-        let windowId = sender.tab?.windowId;
-        if (windowId == null) {
-          const currentWindow = await chrome.windows.getLastFocused();
-          windowId = currentWindow?.id;
-        }
-        if (windowId == null) {
-          throw new Error("No active browser window found.");
-        }
-
-        await chrome.sidePanel.open({ windowId });
-        sendResponse({ ok: true });
-      } catch (_err) {
-        sendResponse({ ok: false, error: "Could not open side panel." });
-      }
-    })();
-    return true;
+  const senderUrl = isEncounterTabSender(sender);
+  if (!senderUrl) {
+    return false;
   }
 
-  if (message?.type === "TELEICU_API_GET") {
-    (async () => {
+  (async () => {
+    try {
+      const parsedUrl = parseHttpUrl(String(message.url || ""));
+      if (!parsedUrl) {
+        sendResponse({
+          ok: false,
+          code: "INVALID_ORIGIN",
+          error: "Blocked request to invalid API URL.",
+        });
+        return;
+      }
+
+      if (senderUrl.protocol === "https:" && parsedUrl.protocol !== "https:") {
+        sendResponse({
+          ok: false,
+          code: "INVALID_ORIGIN",
+          error: "Blocked insecure API request from an HTTPS page.",
+        });
+        return;
+      }
+
+      if (!ALLOWED_API_PATHS.has(parsedUrl.pathname)) {
+        sendResponse({
+          ok: false,
+          code: "INVALID_PATH",
+          error: "Blocked request to unapproved API endpoint.",
+        });
+        return;
+      }
+
+      const headers = { Accept: "application/json" };
+      if (typeof message.token === "string" && message.token.trim()) {
+        headers.Authorization = `Bearer ${message.token.trim()}`;
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      let response;
       try {
-        const parsedUrl = new URL(String(message.url || ""));
-        if (!ALLOWED_API_ORIGINS.has(parsedUrl.origin)) {
-          sendResponse({
-            ok: false,
-            code: "INVALID_ORIGIN",
-            error: "Blocked request to unapproved API origin.",
-          });
-          return;
-        }
-
-        const headers = { Accept: "application/json" };
-        if (typeof message.token === "string" && message.token.trim()) {
-          headers.Authorization = `Bearer ${message.token.trim()}`;
-        }
-
-        const response = await fetch(parsedUrl.toString(), {
+        response = await fetch(parsedUrl.toString(), {
           method: "GET",
           credentials: "include",
           headers,
+          signal: controller.signal,
         });
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
-        const contentType = response.headers.get("content-type") || "";
-        const isJson = contentType.includes("application/json");
-        const body = isJson ? await response.json() : null;
+      const contentType = (response.headers.get("content-type") || "").toLowerCase();
+      const isJson = contentType.includes("application/json");
+      let body = null;
+      if (isJson) {
+        try {
+          body = await response.json();
+        } catch (_jsonErr) {
+          body = null;
+        }
+      }
 
-        sendResponse({
-          ok: response.ok,
-          status: response.status,
-          isJson,
-          body,
-        });
-      } catch (_err) {
+      sendResponse({
+        ok: response.ok,
+        status: response.status,
+        isJson,
+        body,
+      });
+    } catch (err) {
+      if (err && err.name === "AbortError") {
         sendResponse({
           ok: false,
-          code: "NETWORK_ERROR",
-          error: "Could not reach the TeleICU encounters API.",
+          code: "TIMEOUT",
+          error: "Request to the encounters API timed out.",
         });
+        return;
       }
-    })();
-    return true;
-  }
+      sendResponse({
+        ok: false,
+        code: "NETWORK_ERROR",
+        error: "Could not reach the encounters API.",
+      });
+    }
+  })();
 
-  return false;
+  return true;
 });

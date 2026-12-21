@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="care-b" x1="128.66" y1="74.61" x2="171.8" y2="122.24" gradientTransform="translate(54.03 248) rotate(-90)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6dbf86"/>
+      <stop offset="1" stop-color="#499d65"/>
+    </linearGradient>
+    <linearGradient id="care-c" x1="236.61" y1="79.43" x2="275.9" y2="118.71" gradientTransform="translate(159.39 353.36) rotate(-90)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6dbf86"/>
+      <stop offset="1" stop-color="#499d65"/>
+    </linearGradient>
+    <linearGradient id="care-d" x1="184.86" y1="130.19" x2="225.76" y2="279.79" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#498e59"/>
+      <stop offset="1" stop-color="#093a12"/>
+    </linearGradient>
+    <linearGradient id="care-e" x1="293.12" y1="123.42" x2="318.33" y2="169.36" gradientTransform="translate(159.39 458.71) rotate(-90)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6dbf86"/>
+      <stop offset="1" stop-color="#499d65"/>
+    </linearGradient>
+    <linearGradient id="care-f" x1="85.26" y1="128.19" x2="110.48" y2="164.61" gradientTransform="translate(-51.32 248) rotate(-90)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6dbf86"/>
+      <stop offset="1" stop-color="#499d65"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(64 64) scale(0.42) translate(-203.7 -176)">
+    <path d="M132.2,70.64h45.15v52.68h-45.15c-4.15,0-7.53-3.37-7.53-7.53v-37.63c0-4.15,3.37-7.53,7.53-7.53Z" transform="translate(248 -54.03) rotate(90)" fill="url(#care-b)"/>
+    <path d="M237.56,70.64h45.15v52.68h-45.15c-4.15,0-7.53-3.37-7.53-7.53v-37.63c0-4.15,3.37-7.53,7.53-7.53Z" transform="translate(353.36 -159.39) rotate(90)" fill="url(#care-c)"/>
+    <path d="M230.03,176v-52.68h-52.68v52.68h-52.68v45.15c0,4.16,3.37,7.53,7.53,7.53h45.15v45.15c0,4.16,3.37,7.53,7.53,7.53h37.63c4.16,0,7.53-3.37,7.53-7.53v-45.15h45.15c4.16,0,7.53-3.37,7.53-7.53v-45.15h-52.68Z" fill="url(#care-d)"/>
+    <path d="M290.24,123.32h37.63c4.15,0,7.53,3.37,7.53,7.53v45.15h-52.68v-45.15c0-4.15,3.37-7.53,7.53-7.53Z" transform="translate(458.71 -159.39) rotate(90)" fill="url(#care-e)"/>
+    <path d="M72,123.32h52.68v45.15c0,4.15-3.37,7.53-7.53,7.53h-37.63c-4.15,0-7.53-3.37-7.53-7.53v-45.15h0Z" transform="translate(248 51.32) rotate(90)" fill="url(#care-f)"/>
+  </g>
+</svg>

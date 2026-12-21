@@ -1,12 +1,12 @@
-# TeleICU Assistant — Patient Analytics (Chrome MV3 Extension)
+# ICU ADT Data (Chrome MV3 Extension)
 
-Focused, API-first **Patient Analytics** module for `https://teleicu.ohc.network` (Google Chrome Manifest V3, Windows / macOS / Linux).
+Simple, automatic **Patient ADT Analytics** overlay for Care / TeleICU deployments across any state instance and URL.
 
 ## Scope
 Extracts strictly **six fields** (plus encounter `id` for deduplication) and renders:
-1. **Month filter** (defaults to the current calendar month)
-2. **Total Admissions** (unique encounters admitted in selected month via `period.start`)
-3. **Total Discharges** (unique encounters discharged in selected month via verified discharge date)
+1. **Month filter** (IST, defaults to the current calendar month)
+2. **Total Admissions** (unique encounters admitted in the selected month via `period.start`)
+3. **Total Discharges** (unique encounters discharged in the selected month via verified discharge date)
 4. **Discharge Reason Analysis** (horizontal bar chart with counts and percentages)
 5. **Patient Details table** (`Patient Name`, `Age`, `Gender`, `Admission Date`, `Discharge Date`, `Discharge Reason`) with search, column sorting, and pagination
 
@@ -17,43 +17,35 @@ All unrelated patient fields (phone numbers, addresses, pincodes, blood group, c
 2. Enable **Developer mode**.
 3. Click **Load unpacked** and select this folder.
 
-## Testing
-### 1. Local UI preview (no TeleICU session needed)
-1. Click the extension toolbar icon → **Preview floating button** (`demo-encounter.html`).
-2. Switch between **Overview** / **Patients** (round button hidden) and **Encounter (demo)** (round emerald `T` button pops up bottom-right).
-3. Click the round button to toggle the floating **Patient Analytics** panel, test the month filter, `Esc` / `×` close, and dock-to-side-panel icon.
-
-### 2. Staging TeleICU (`https://teleicu.ohc.network`)
-1. Reload the extension in `chrome://extensions` and refresh your TeleICU tab.
-2. Navigate between **Overview / Queues** (button hidden) and **All Encounters** (button appears bottom-right; **Search by Location** `/encounters/locations` stays hidden).
-3. Click the round `T` button (or open Chrome's side panel via the toolbar popup) and click **Load data**.
-   - If the API lives on a separate domain from the frontend, you will see a clear non-JSON origin notice — set `apiOrigin` in `src/integration/encounterConfig.js` once confirmed.
-   - On `401`/`403`, an expired-session alert prompts you to sign back in.
+## Usage
+1. Open any Care / TeleICU deployment and navigate to a facility **Encounters** page (`/facility/:id/encounters` — `/encounters/locations` stays excluded).
+2. The floating animated green **pixel-heart** appears in the bottom-right corner (drag it anywhere within the viewport; your last position is saved).
+3. Click the pixel-heart to open the **ICU ADT Data** viewer — encounter data loads automatically in memory (dragging never triggers data retrieval). Press `Esc` or click `×` (or the heart) to close.
+4. Switching to another facility automatically clears the previous facility's data and loads the new one.
 
 ## Architecture
-- `manifest.json` — MV3 manifest with only `sidePanel` permission and single-origin `content_scripts` for `https://teleicu.ohc.network/*` (no `<all_urls>`, no `host_permissions`, no `storage`).
+- `manifest.json` — MV3 manifest (`name: "ICU ADT Data"`, `storage` permission used strictly for the floating heart's `{ x, y }` coordinates, works across `https://*/*` and `http://*/*`).
+- `src/integration/encounterConfig.js` — Standard Care encounter route regexes and API path constants (no hardcoded instance URLs).
+- `src/integration/encounterDetector.js` — SPA-safe detector matching Care encounter routes **and** Care session/API signals (`care_access_token` or `/api/v1/` resource timing entries).
+- `src/integration/encounterApi.js` — Dynamically discovers the active instance's API origin from the page's own `/api/v1/` resource timing entries (falling back strictly to same-origin), paginates `/api/v1/encounter/`, and projects records through `field-mapping.js`.
 - `src/data/field-mapping.js` — Declarative field register & raw-to-normalized projector (`VERIFIED` vs. `PENDING_VERIFICATION`).
-- `src/data/analytics.js` — Pure module for month options, `id` deduplication, monthly aggregation, discharge reason distribution, search, sorting, and pagination.
-- `src/integration/encounterApi.js` — Paginated `/api/v1/encounter/` loader (`limit`/`offset` against `count`), active-URL facility scoping, same-origin cookie session reuse (`credentials: "include"`), abort/error handling.
-- `src/integration/encounterConfig.js` — Approved origin allowlist, optional `apiOrigin`, encounter route regexes, and exclusions.
-- `src/integration/encounterDetector.js` — SPA-safe isolated-world encounter detector (`popstate`, `hashchange`, `pageshow`, click, `MutationObserver`).
-- `src/ui/floatingPanel.js` & `src/ui/floatingButton.js` — Closed Shadow DOM round emerald `T` button + hover-over **Patient Analytics** dashboard (isolated from Care's CSS).
-- `sidepanel.html` & `sidepanel.js` — Chrome side panel dashboard sharing `field-mapping.js` and `analytics.js`, requesting data from the active tab on demand.
-- `src/content.js` & `background.js` — Wiring, message routing, and safe cleanup.
+- `src/data/analytics.js` — Pure module for IST month options, `id` deduplication, monthly aggregation, discharge reason distribution, search, sorting, and pagination.
+- `src/ui/floatingPanel.js` & `src/ui/floatingButton.js` — Closed Shadow DOM draggable animated pixel-heart + ADT Data Viewer overlay (isolated from Care's CSS).
+- `src/content.js` & `background.js` — Auto-load controller and restricted `GET /api/v1/encounter/` proxy service worker.
+- `popup.html` & `styles.css` — Minimal informational toolbar popup.
 
 ## Verification status
 | Item | Status |
 |---|---|
-| `id`, `patient.name`, `patient.date_of_birth` / `patient.year_of_birth`, `patient.gender`, `period.start` | **Verified** on staging response sample |
+| `id`, `patient.name`, `patient.date_of_birth` / `patient.year_of_birth`, `patient.gender`, `period.start` | **Verified** |
 | `count`, `results`, `limit`, `offset`, active URL `facility` | **Verified** |
-| Discharge Date (`period.end` candidate) | **Pending** one discharged/completed encounter sample |
-| Discharge Reason (`hospitalization.discharge_disposition` candidate + raw enums) | **Pending** one discharged encounter sample |
-| API origin (`https://teleicuapi.ohc.network`) | **Verified** from DevTools Network headers |
-| Auth mechanism (`care_access_token` Bearer header) | **Verified** — reads active browser session token in memory only |
-| Timezone rule (`Asia/Kolkata` / IST) | **Confirmed** — month boundaries and displayed dates use IST |
-| `encounter_class` scope | **Pending** confirmation (currently counts all encounter classes) |
+| Multi-instance API origin discovery | Uses observed `/api/v1/` Resource Timing origin (fallback: same-origin) |
+| Discharge Date (`period.end`) | **Verified** on live encounter response |
+| Discharge Reason (`hospitalization.discharge_disposition`, 11 FHIR codes) | **Verified** against `ohcnetwork/care_fe` & live `/locale/en.json` (plus automatic merging of loaded plugin `en.json` overrides per instance) |
+| Timezone rule (`Asia/Kolkata` / IST) | **Confirmed** |
 
 ## Security & privacy
-- Never logs patient names, clinical data, tokens, or Authorization headers.
-- Never hardcodes facility UUIDs, bearer tokens, cookies, or credentials.
-- In-memory processing only — no `chrome.storage` persistence and no external transmissions.
+- Never logs patient names, clinical data, tokens, URLs, or Authorization headers.
+- Never hardcodes instance domains, facility UUIDs, bearer tokens, cookies, or credentials.
+- In-memory processing only for clinical/encounter data — `chrome.storage.local` stores **only** the floating heart's `{ x, y }` screen position. No external transmissions.
+- Background proxy accepts requests only from active Care encounter tabs and strictly for `GET /api/v1/encounter/`.

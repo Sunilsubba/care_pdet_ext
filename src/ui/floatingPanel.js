@@ -1,9 +1,9 @@
 /**
- * Floating hover-over Patient Analytics dashboard (UI layer).
+ * Floating hover-over ICU ADT Data dashboard (UI layer).
  *
  * Renders strictly inside a closed Shadow DOM so styles never collide with the
- * TeleICU / Care frontend stylesheet:
- *   1. Header with status badge, Load/Refresh button, dock icon, and close button
+ * Care / TeleICU frontend stylesheet:
+ *   1. Header with status badge and close button
  *   2. Month filter at the top
  *   3. Total Admissions | Total Discharges cards side by side
  *   4. Discharge Reason Analysis horizontal bar chart
@@ -65,6 +65,10 @@
       box-sizing: border-box;
     }
 
+    .fab-panel [hidden] {
+      display: none;
+    }
+
     .fp-header {
       flex-shrink: 0;
       display: flex;
@@ -81,12 +85,13 @@
       flex-shrink: 0;
       display: grid;
       place-items: center;
-      border-radius: 8px;
-      background: #065f46;
-      color: #ffffff;
-      font-size: 13px;
-      font-weight: 700;
       user-select: none;
+    }
+
+    .fp-brand-mark svg {
+      width: 100%;
+      height: 100%;
+      display: block;
     }
 
     .fp-title {
@@ -546,6 +551,60 @@
     return svg;
   }
 
+  function createCareLogoSvg(doc) {
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = doc.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 128 128");
+    svg.setAttribute("aria-hidden", "true");
+
+    const addGrad = (id, attrs, stops) => {
+      const grad = doc.createElementNS(svgNS, "linearGradient");
+      grad.setAttribute("id", id);
+      Object.keys(attrs).forEach((k) => grad.setAttribute(k, attrs[k]));
+      stops.forEach(([offset, color]) => {
+        const stop = doc.createElementNS(svgNS, "stop");
+        stop.setAttribute("offset", offset);
+        stop.setAttribute("stop-color", color);
+        grad.appendChild(stop);
+      });
+      return grad;
+    };
+
+    const defs = doc.createElementNS(svgNS, "defs");
+    const lightStops = [
+      ["0", "#6dbf86"],
+      ["1", "#499d65"],
+    ];
+    defs.appendChild(addGrad("fp-care-b", { x1: "128.66", y1: "74.61", x2: "171.8", y2: "122.24", gradientTransform: "translate(54.03 248) rotate(-90)", gradientUnits: "userSpaceOnUse" }, lightStops));
+    defs.appendChild(addGrad("fp-care-c", { x1: "236.61", y1: "79.43", x2: "275.9", y2: "118.71", gradientTransform: "translate(159.39 353.36) rotate(-90)", gradientUnits: "userSpaceOnUse" }, lightStops));
+    defs.appendChild(addGrad("fp-care-d", { x1: "184.86", y1: "130.19", x2: "225.76", y2: "279.79", gradientUnits: "userSpaceOnUse" }, [["0", "#498e59"], ["1", "#093a12"]]));
+    defs.appendChild(addGrad("fp-care-e", { x1: "293.12", y1: "123.42", x2: "318.33", y2: "169.36", gradientTransform: "translate(159.39 458.71) rotate(-90)", gradientUnits: "userSpaceOnUse" }, lightStops));
+    defs.appendChild(addGrad("fp-care-f", { x1: "85.26", y1: "128.19", x2: "110.48", y2: "164.61", gradientTransform: "translate(-51.32 248) rotate(-90)", gradientUnits: "userSpaceOnUse" }, lightStops));
+
+    const g = doc.createElementNS(svgNS, "g");
+    g.setAttribute("transform", "translate(64 64) scale(0.42) translate(-203.7 -176)");
+
+    [
+      ["M132.2,70.64h45.15v52.68h-45.15c-4.15,0-7.53-3.37-7.53-7.53v-37.63c0-4.15,3.37-7.53,7.53-7.53Z", "translate(248 -54.03) rotate(90)", "url(#fp-care-b)"],
+      ["M237.56,70.64h45.15v52.68h-45.15c-4.15,0-7.53-3.37-7.53-7.53v-37.63c0-4.15,3.37-7.53,7.53-7.53Z", "translate(353.36 -159.39) rotate(90)", "url(#fp-care-c)"],
+      ["M230.03,176v-52.68h-52.68v52.68h-52.68v45.15c0,4.16,3.37,7.53,7.53,7.53h45.15v45.15c0,4.16,3.37,7.53,7.53,7.53h37.63c4.16,0,7.53-3.37,7.53-7.53v-45.15h45.15c4.16,0,7.53-3.37,7.53-7.53v-45.15h-52.68Z", null, "url(#fp-care-d)"],
+      ["M290.24,123.32h37.63c4.15,0,7.53,3.37,7.53,7.53v45.15h-52.68v-45.15c0-4.15,3.37-7.53,7.53-7.53Z", "translate(458.71 -159.39) rotate(90)", "url(#fp-care-e)"],
+      ["M72,123.32h52.68v45.15c0,4.15-3.37,7.53-7.53,7.53h-37.63c-4.15,0-7.53-3.37-7.53-7.53v-45.15h0Z", "translate(248 51.32) rotate(90)", "url(#fp-care-f)"],
+    ].forEach(([d, transform, fill]) => {
+      const path = doc.createElementNS(svgNS, "path");
+      path.setAttribute("d", d);
+      if (transform) {
+        path.setAttribute("transform", transform);
+      }
+      path.setAttribute("fill", fill);
+      g.appendChild(path);
+    });
+
+    svg.appendChild(defs);
+    svg.appendChild(g);
+    return svg;
+  }
+
   function createEl(doc, tag, className, text) {
     const el = doc.createElement(tag);
     if (className) {
@@ -557,12 +616,7 @@
     return el;
   }
 
-  function createWorkspacePanel({
-    panelId,
-    onClose,
-    onOpenSidePanel,
-    onLoadData,
-  }) {
+  function createWorkspacePanel({ panelId, onClose }) {
     const doc = globalScope.document;
     const analytics = globalScope.TeleICUAnalytics;
     if (!analytics) {
@@ -582,66 +636,31 @@
       errorMessage: "",
       loadingMessage: "",
       truncated: false,
-      pendingMappings: true,
+      pendingMappings: false,
     };
 
     const panel = doc.createElement("section");
     panel.id = panelId;
     panel.className = "fab-panel";
     panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", "Patient Analytics");
+    panel.setAttribute("aria-label", "ICU ADT Data");
     panel.setAttribute("aria-modal", "false");
     panel.setAttribute("data-open", "false");
     panel.setAttribute("aria-hidden", "true");
 
     // Header
     const header = createEl(doc, "header", "fp-header");
-    header.appendChild(createEl(doc, "div", "fp-brand-mark", "T"));
-    header.appendChild(createEl(doc, "h2", "fp-title", "Patient Analytics"));
+    const brandMark = createEl(doc, "div", "fp-brand-mark");
+    brandMark.appendChild(createCareLogoSvg(doc));
+    header.appendChild(brandMark);
+    header.appendChild(createEl(doc, "h2", "fp-title", "ICU ADT Data"));
 
-    const statusChip = createEl(doc, "span", "fp-chip", "Draft");
+    const statusChip = createEl(doc, "span", "fp-chip", "Loading…");
     header.appendChild(statusChip);
-
-    let refreshBtn = null;
-    if (typeof onLoadData === "function") {
-      refreshBtn = createEl(doc, "button", "fp-btn-refresh", "Load data");
-      refreshBtn.type = "button";
-      refreshBtn.addEventListener("click", () => {
-        onLoadData();
-      });
-      header.appendChild(refreshBtn);
-    }
-
-    let dockBtn = null;
-    if (typeof onOpenSidePanel === "function") {
-      dockBtn = createEl(doc, "button", "fp-icon-btn");
-      dockBtn.type = "button";
-      dockBtn.setAttribute("aria-label", "Open in Chrome side panel");
-      dockBtn.title = "Open in side panel";
-      dockBtn.appendChild(createIconSvg(doc, "M4 5h16v14H4z M15 5v14"));
-      dockBtn.addEventListener("click", async () => {
-        dockBtn.disabled = true;
-        try {
-          await onOpenSidePanel();
-          if (typeof onClose === "function") {
-            onClose();
-          }
-        } catch (_err) {
-          setStatus({
-            ...state,
-            status: state.status === "connected" ? "connected" : "error",
-            errorMessage: "Unable to open side panel. Use the extension toolbar icon.",
-          });
-        } finally {
-          dockBtn.disabled = false;
-        }
-      });
-      header.appendChild(dockBtn);
-    }
 
     const closeBtn = createEl(doc, "button", "fp-icon-btn");
     closeBtn.type = "button";
-    closeBtn.setAttribute("aria-label", "Close Patient Analytics");
+    closeBtn.setAttribute("aria-label", "Close ICU ADT Data");
     closeBtn.title = "Close (Esc)";
     closeBtn.appendChild(createIconSvg(doc, "M18 6L6 18 M6 6l12 12"));
     closeBtn.addEventListener("click", () => {
@@ -661,7 +680,7 @@
 
     // 1. Month filter
     const filterRow = createEl(doc, "div", "fp-filter-row");
-    const filterLabel = createEl(doc, "label", "fp-filter-label", "Filter by month (IST)");
+    const filterLabel = createEl(doc, "label", "fp-filter-label", "Filter by month");
     filterLabel.setAttribute("for", "teleicu-month-filter");
 
     const monthSelect = createEl(doc, "select", "fp-select");
@@ -806,7 +825,7 @@
         doc,
         "footer",
         "fp-footer",
-        "Patient Analytics · Local in-memory processing only"
+        "ICU ADT Data · Local in-memory processing only"
       )
     );
 
@@ -820,12 +839,6 @@
       searchInput.tabIndex = idx;
       prevBtn.tabIndex = idx;
       nextBtn.tabIndex = idx;
-      if (dockBtn) {
-        dockBtn.tabIndex = idx;
-      }
-      if (refreshBtn) {
-        refreshBtn.tabIndex = idx;
-      }
       sortButtons.forEach(({ btn }) => {
         btn.tabIndex = idx;
       });
@@ -838,7 +851,7 @@
         bannerEl.setAttribute("data-tone", "info");
         bannerEl.setAttribute("role", "status");
         bannerEl.textContent =
-          state.loadingMessage || "Loading encounters from TeleICU...";
+          state.loadingMessage || "Loading encounters automatically...";
       } else if (state.status === "error" || state.errorMessage) {
         bannerEl.hidden = false;
         bannerEl.setAttribute("data-tone", "error");
@@ -880,12 +893,7 @@
         statusChip.textContent = "Error";
         statusChip.setAttribute("data-tone", "error");
       } else {
-        statusChip.textContent = "Draft";
-      }
-
-      if (refreshBtn) {
-        refreshBtn.disabled = state.status === "loading";
-        refreshBtn.textContent = connected ? "Refresh" : "Load data";
+        statusChip.textContent = "Ready";
       }
 
       updateBanner();
@@ -910,7 +918,9 @@
             doc,
             "p",
             "fp-muted-note",
-            "Click Load data to inspect authorized encounters, or verify discharge fields first."
+            state.status === "loading"
+              ? "Loading encounters automatically..."
+              : "Encounter data will load automatically on an active Care encounter page."
           )
         );
       } else if (summary.reasonCounts.length === 0) {
@@ -934,7 +944,7 @@
 
           const track = createEl(doc, "div", "fp-chart-track");
           const bar = createEl(doc, "div", "fp-chart-bar");
-          bar.style.width = `${Math.max(4, Math.round((count / maxCount) * 100))}%`;
+          bar.style.width = `${Math.min(100, Math.max(4, Math.round((count / maxCount) * 100)))}%`;
           track.appendChild(bar);
 
           const stat = createEl(

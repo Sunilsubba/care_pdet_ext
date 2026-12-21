@@ -1,18 +1,20 @@
 {
   "manifest_version": 3,
-  "name": "TeleICU Assistant \u2014 Draft",
-  "version": "0.2.0",
-  "description": "API-first Patient Analytics module for TeleICU encounters.",
+  "name": "ICU ADT Data",
+  "version": "0.3.0",
+  "description": "Automatic Patient ADT Analytics for Care / TeleICU encounter pages across all instances.",
   "permissions": [
-    "sidePanel"
+    "storage"
   ],
   "host_permissions": [
-    "https://teleicuapi.ohc.network/*"
+    "https://*/*",
+    "http://*/*"
   ],
   "content_scripts": [
     {
       "matches": [
-        "https://teleicu.ohc.network/*"
+        "https://*/*",
+        "http://*/*"
       ],
       "js": [
         "src/integration/encounterConfig.js",
@@ -28,14 +30,22 @@
     }
   ],
   "action": {
-    "default_title": "Open TeleICU Assistant",
-    "default_popup": "popup.html"
-  },
-  "side_panel": {
-    "default_path": "sidepanel.html"
+    "default_title": "ICU ADT Data",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "background": {
     "service_worker": "background.js"
   },
-  "icons": {}
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
 }

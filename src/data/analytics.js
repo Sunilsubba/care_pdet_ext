@@ -68,12 +68,15 @@
   }
 
   function buildMonthOptions(count = 12, now = new Date()) {
-    const istNow = getDatePartsInIST(now);
+    const safeCount = Number.isFinite(Number(count))
+      ? Math.max(0, Math.floor(Number(count)))
+      : 12;
+    const istNow = getDatePartsInIST(now) || getDatePartsInIST(new Date());
     const startYear = istNow.year;
     const startMonthIdx = istNow.month - 1;
     const options = [];
 
-    for (let i = 0; i < count; i += 1) {
+    for (let i = 0; i < safeCount; i += 1) {
       const date = new Date(Date.UTC(startYear, startMonthIdx - i, 1));
       const year = date.getUTCFullYear();
       const monthIdx = date.getUTCMonth();
@@ -82,7 +85,7 @@
       options.push({
         value,
         label,
-        subtitle: i === 0 ? "This month (IST)" : `${label} (IST)`,
+        subtitle: i === 0 ? "This month" : label,
       });
     }
 
@@ -112,8 +115,11 @@
       if (!row || typeof row !== "object") {
         return;
       }
-      const id = row.id != null && row.id !== "" ? String(row.id) : null;
-      if (id !== null) {
+      const id =
+        typeof row.id === "string" || typeof row.id === "number"
+          ? String(row.id).trim()
+          : "";
+      if (id) {
         if (seen.has(id)) {
           return;
         }

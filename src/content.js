@@ -1,10 +1,12 @@
 /**
- * Content controller connecting encounter-route detection, API-first loading,
- * the floating Patient Analytics overlay, and optional side-panel docking.
+ * Content controller for ICU ADT Data.
+ *
+ * Connects multi-instance Care encounter detection, automatic API-first loading,
+ * and the floating ICU ADT Data overlay.
  *
  * SAFETY:
  * - Zero patient data is logged, persisted to storage, or sent off-origin.
- * - API requests run only when the user clicks Load data / Refresh.
+ * - Loads encounter data automatically only on active Care encounter routes.
  */
 (function initTeleICUContent(globalScope) {
   "use strict";
@@ -20,91 +22,111 @@
   const fabFactory = globalScope.TeleICUFloatingButton;
   const api = globalScope.TeleICUEncounterApi;
 
-  if (!config || !detector || !fabFactory) {
+  if (!config || !detector || !fabFactory || !api) {
     return;
   }
 
   let buttonInstance = null;
   let stopObserving = null;
   let activeAbort = null;
-  let messageListener = null;
+  let loadedFacilityId = null;
+  let loadingFacilityId = null;
+  let loadGeneration = 0;
+  let isPanelLoading = false;
+  let lastStatus = "idle"; // "idle" | "loading" | "connected" | "error"
+  let inEncounterContext = false;
 
-  function requestSidePanelOpen() {
-    return new Promise((resolve, reject) => {
-      if (
-        typeof chrome === "undefined" ||
-        !chrome.runtime ||
-        typeof chrome.runtime.sendMessage !== "function"
-      ) {
-        reject(new Error("Extension runtime unavailable."));
-        return;
-      }
-
-      try {
-        chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL" }, (response) => {
-          if (chrome.runtime.lastError) {
-            reject(new Error(chrome.runtime.lastError.message));
-            return;
-          }
-          if (response && response.ok === false) {
-            reject(new Error(response.error || "Unable to open side panel."));
-            return;
-          }
-          resolve();
-        });
-      } catch (err) {
-        reject(err);
-      }
-    });
-  }
-
-  async function fetchNormalizedAnalytics(onProgress) {
-    if (!api) {
-      throw new Error("Encounter API module is not loaded.");
-    }
-
-    if (globalScope.location?.protocol === "chrome-extension:") {
-      const previewError = new Error(
-        "Demo preview mode has no live TeleICU session. Open All Encounters on TeleICU to load data."
-      );
-      previewError.code = "PREVIEW_MODE";
-      throw previewError;
-    }
-
+  async function fetchNormalizedAnalytics(facilityId, onProgress) {
     if (activeAbort) {
       activeAbort.abort();
     }
-    activeAbort = new AbortController();
+    const controller = new AbortController();
+    activeAbort = controller;
 
     try {
       return await api.fetchAllEncounters({
-        signal: activeAbort.signal,
+        facilityId,
+        signal: controller.signal,
         onProgress,
       });
     } finally {
-      activeAbort = null;
+      if (activeAbort === controller) {
+        activeAbort = null;
+      }
     }
   }
 
-  async function loadIntoFloatingPanel() {
-    if (!buttonInstance) {
+  function resetPanelState() {
+    loadGeneration += 1;
+    isPanelLoading = false;
+    loadingFacilityId = null;
+    loadedFacilityId = null;
+    lastStatus = "idle";
+    if (activeAbort) {
+      activeAbort.abort();
+      activeAbort = null;
+    }
+    buttonInstance?.setPanelStatus({
+      status: "idle",
+      records: [],
+      truncated: false,
+      pendingMappings: false,
+      errorMessage: "",
+      loadingMessage: "",
+    });
+  }
+
+  async function autoLoadEncounters({ force = false } = {}) {
+    if (!buttonInstance || !inEncounterContext) {
       return;
     }
 
+    const currentFacilityId = api.extractFacilityId();
+    if (!currentFacilityId) {
+      return;
+    }
+
+    if (!force) {
+      if (lastStatus === "connected" && loadedFacilityId === currentFacilityId) {
+        return;
+      }
+      if (isPanelLoading && loadingFacilityId === currentFacilityId) {
+        return;
+      }
+    }
+
+    const requestGen = ++loadGeneration;
+    isPanelLoading = true;
+    loadingFacilityId = currentFacilityId;
+    lastStatus = "loading";
+
     buttonInstance.setPanelStatus({
       status: "loading",
-      loadingMessage: "Loading encounters from TeleICU...",
+      loadingMessage: "Loading encounters automatically...",
       errorMessage: "",
     });
 
     try {
-      const result = await fetchNormalizedAnalytics(({ loaded, total }) => {
-        buttonInstance?.setPanelStatus({
-          status: "loading",
-          loadingMessage: `Loading encounters (${loaded} of ${total})...`,
-        });
-      });
+      const result = await fetchNormalizedAnalytics(
+        currentFacilityId,
+        ({ loaded, total }) => {
+          if (requestGen !== loadGeneration) {
+            return;
+          }
+          buttonInstance?.setPanelStatus({
+            status: "loading",
+            loadingMessage: `Loading encounters (${loaded} of ${total})...`,
+          });
+        }
+      );
 
+      if (requestGen !== loadGeneration) {
+        return;
+      }
+      isPanelLoading = false;
+      loadingFacilityId = null;
+      loadedFacilityId = result.facilityId || currentFacilityId;
+      lastStatus = "connected";
       buttonInstance.setPanelStatus({
         status: "connected",
         records: result.records,
@@ -114,91 +136,108 @@
         loadingMessage: "",
       });
     } catch (err) {
-      if (err && err.name === "AbortError") {
+      if (requestGen !== loadGeneration) {
         return;
       }
+      isPanelLoading = false;
+      loadingFacilityId = null;
+      if (err && err.name === "AbortError") {
+        lastStatus = "idle";
+        buttonInstance.setPanelStatus({
+          status: "idle",
+          records: [],
+          loadingMessage: "",
+          errorMessage: "",
+        });
+        return;
+      }
+      loadedFacilityId = null;
+      lastStatus = "error";
       buttonInstance.setPanelStatus({
         status: "error",
+        records: [],
         errorMessage: err?.message || "Unable to load encounter data.",
         loadingMessage: "",
       });
     }
   }
 
+  function handleContextChange(isEncounter) {
+    inEncounterContext = Boolean(isEncounter);
+    if (inEncounterContext) {
+      ensureButton().setVisible(true);
+    } else {
+      buttonInstance?.setVisible(false);
+      if (loadedFacilityId || isPanelLoading || lastStatus !== "idle") {
+        resetPanelState();
+      }
+    }
+  }
+
+  function handleRouteChange(_href, isEncounter) {
+    inEncounterContext = Boolean(isEncounter);
+    if (!inEncounterContext) {
+      if (loadedFacilityId || isPanelLoading || lastStatus !== "idle") {
+        resetPanelState();
+      }
+      return;
+    }
+
+    const currentFacilityId = api.extractFacilityId();
+    const activeFacility = loadedFacilityId || loadingFacilityId;
+    if (activeFacility && currentFacilityId !== activeFacility) {
+      resetPanelState();
+    }
+  }
+
   function ensureButton() {
     if (!buttonInstance) {
       buttonInstance = fabFactory.createFloatingButton({
-        onOpenSidePanel: requestSidePanelOpen,
-        onLoadData: loadIntoFloatingPanel,
+        onOpen: () => {
+          autoLoadEncounters();
+        },
       });
     }
     return buttonInstance;
   }
 
   function start() {
-    if (!detector.isAllowedOrigin(globalScope.location, config)) {
+    if (!detector.isAllowedOrigin(globalScope.location)) {
       return;
     }
 
-    const button = ensureButton();
-
-    stopObserving = detector.observeEncounterContext(config, (isEncounter) => {
-      button.setVisible(isEncounter);
-    });
-
-    if (
-      typeof chrome !== "undefined" &&
-      chrome.runtime &&
-      chrome.runtime.onMessage
-    ) {
-      messageListener = (message, sender, sendResponse) => {
-        if (sender?.id !== chrome.runtime.id) {
-          return false;
-        }
-        if (message?.type !== "TELEICU_FETCH_ANALYTICS") {
-          return false;
-        }
-
-        (async () => {
-          try {
-            const result = await fetchNormalizedAnalytics();
-            sendResponse({ ok: true, result });
-          } catch (err) {
-            sendResponse({
-              ok: false,
-              error: err?.message || "Unable to load encounter data.",
-            });
-          }
-        })();
-
-        return true;
-      };
-      chrome.runtime.onMessage.addListener(messageListener);
-    }
-
-    globalScope.addEventListener(
-      "pagehide",
-      () => {
-        if (activeAbort) {
-          activeAbort.abort();
-          activeAbort = null;
-        }
-        if (stopObserving) {
-          stopObserving();
-          stopObserving = null;
-        }
-        if (messageListener && chrome?.runtime?.onMessage) {
-          chrome.runtime.onMessage.removeListener(messageListener);
-          messageListener = null;
-        }
-        if (buttonInstance) {
-          buttonInstance.destroy();
-          buttonInstance = null;
-        }
-        globalScope[INIT_FLAG] = false;
-      },
-      { once: true }
+    stopObserving = detector.observeEncounterContext(
+      config,
+      handleContextChange,
+      { onRouteChange: handleRouteChange }
     );
+
+    globalScope.addEventListener("pagehide", (event) => {
+      if (activeAbort) {
+        activeAbort.abort();
+        activeAbort = null;
+      }
+      // Keep listeners and UI alive when the page enters bfcache so Back restores it cleanly.
+      if (event && event.persisted) {
+        if (isPanelLoading) {
+          resetPanelState();
+        }
+        return;
+      }
+      if (stopObserving) {
+        stopObserving();
+        stopObserving = null;
+      }
+      if (buttonInstance) {
+        buttonInstance.destroy();
+        buttonInstance = null;
+      }
+      loadedFacilityId = null;
+      loadingFacilityId = null;
+      isPanelLoading = false;
+      lastStatus = "idle";
+      globalScope[INIT_FLAG] = false;
+    });
   }
 
   if (globalScope.document.readyState === "loading") {
