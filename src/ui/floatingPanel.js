@@ -16,6 +16,7 @@
     { key: "patientName", label: "Patient Name" },
     { key: "age", label: "Age" },
     { key: "gender", label: "Gender" },
+    { key: "diagnosis", label: "Diagnosis" },
     { key: "admissionDate", label: "Admission Date" },
     { key: "dischargeDate", label: "Discharge Date" },
     { key: "dischargeReason", label: "Discharge Reason" },
@@ -28,7 +29,7 @@
       position: fixed;
       right: 24px;
       bottom: 84px;
-      width: min(640px, calc(100vw - 32px));
+      width: min(760px, calc(100vw - 32px));
       max-height: min(680px, calc(100vh - 108px));
       display: flex;
       flex-direction: column;
@@ -399,7 +400,7 @@
 
     .fp-table {
       width: 100%;
-      min-width: 540px;
+      min-width: 640px;
       border-collapse: collapse;
       font-size: 12px;
       text-align: left;
@@ -616,19 +617,30 @@
     return el;
   }
 
-  function createWorkspacePanel({ panelId, onClose }) {
+  function createWorkspacePanel({
+    panelId,
+    onClose,
+    onMonthChange,
+    onVisibleRowsChange,
+  }) {
     const doc = globalScope.document;
     const analytics = globalScope.TeleICUAnalytics;
     if (!analytics) {
       throw new Error("TeleICUAnalytics module must be loaded first.");
     }
 
+    const SEARCH_DEBOUNCE_MS = 150;
     const monthOptions = analytics.buildMonthOptions(12);
     let selectedMonth = monthOptions[0]?.value || "";
     let searchQuery = "";
+    let searchTimerId = null;
     let sortBy = "admissionDate";
     let sortDir = "desc";
     let currentPage = 1;
+
+    let cachedSummaryKey = null;
+    let cachedSummaryRecords = null;
+    let cachedSummary = null;
 
     let state = {
       status: "idle", // "idle" | "loading" | "connected" | "error"
@@ -744,7 +756,8 @@
     const toolbar = createEl(doc, "div", "fp-toolbar");
     const searchInput = createEl(doc, "input", "fp-search");
     searchInput.type = "search";
-    searchInput.placeholder = "Search patient name, gender, or discharge reason";
+    searchInput.placeholder =
+      "Search patient name, gender, diagnosis, or discharge reason";
     searchInput.setAttribute("aria-label", "Search patient records");
     toolbar.appendChild(searchInput);
     detailsSection.appendChild(toolbar);
@@ -898,10 +911,20 @@
 
       updateBanner();
 
-      // Summary metrics
-      const summary = analytics.summarizeByMonth(state.records, selectedMonth, {
-        connected,
-      });
+      // Summary metrics (memoized per records + month + connection state)
+      const summaryKey = `${selectedMonth}:${connected}`;
+      if (
+        cachedSummaryRecords !== state.records ||
+        cachedSummaryKey !== summaryKey ||
+        !cachedSummary
+      ) {
+        cachedSummaryRecords = state.records;
+        cachedSummaryKey = summaryKey;
+        cachedSummary = analytics.summarizeByMonth(state.records, selectedMonth, {
+          connected,
+        });
+      }
+      const summary = cachedSummary;
 
       admValue.textContent =
         summary.totalAdmissions == null ? "—" : String(summary.totalAdmissions);
@@ -1002,7 +1025,7 @@
             ? "Loading encounter records..."
             : `No patient records loaded for ${monthLabel}.`
         );
-        td.colSpan = 6;
+        td.colSpan = COLUMNS.length;
         tr.appendChild(td);
         tbody.appendChild(tr);
       } else if (paged.items.length === 0) {
@@ -1015,7 +1038,7 @@
             ? "No matching records for your search."
             : `No patient records found for ${monthLabel}.`
         );
-        td.colSpan = 6;
+        td.colSpan = COLUMNS.length;
         tr.appendChild(td);
         tbody.appendChild(tr);
       } else {
@@ -1025,6 +1048,7 @@
             row.patientName || "—",
             row.age != null ? String(row.age) : "—",
             row.gender || "—",
+            row.diagnosis || "—",
             analytics.formatDisplayDate(row.admissionDate),
             analytics.formatDisplayDate(row.dischargeDate),
             row.dischargeReason || "—",
@@ -1045,18 +1069,39 @@
         prevBtn.disabled = paged.currentPage <= 1;
         nextBtn.disabled = paged.currentPage >= paged.totalPages;
       }
+
+      if (connected && typeof onVisibleRowsChange === "function") {
+        onVisibleRowsChange(paged.items);
+      }
     }
 
     monthSelect.addEventListener("change", () => {
       selectedMonth = monthSelect.value;
       currentPage = 1;
       render();
+      if (typeof onMonthChange === "function") {
+        onMonthChange(selectedMonth);
+      }
     });
 
     searchInput.addEventListener("input", () => {
-      searchQuery = searchInput.value;
-      currentPage = 1;
-      render();
+      const nextQuery = searchInput.value;
+      if (searchTimerId != null) {
+        globalScope.clearTimeout(searchTimerId);
+        searchTimerId = null;
+      }
+      if (!nextQuery.trim()) {
+        searchQuery = nextQuery;
+        currentPage = 1;
+        render();
+        return;
+      }
+      searchTimerId = globalScope.setTimeout(() => {
+        searchTimerId = null;
+        searchQuery = nextQuery;
+        currentPage = 1;
+        render();
+      }, SEARCH_DEBOUNCE_MS);
     });
 
     function setOpen(open) {
@@ -1078,6 +1123,9 @@
       element: panel,
       setOpen,
       setStatus,
+      getSelectedMonth() {
+        return selectedMonth;
+      },
       focusInitial() {
         monthSelect.focus();
       },

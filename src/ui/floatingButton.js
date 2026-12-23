@@ -455,7 +455,11 @@
     }
   }
 
-  function createFloatingButton({ onOpen } = {}) {
+  function createFloatingButton({
+    onOpen,
+    onMonthChange,
+    onVisibleRowsChange,
+  } = {}) {
     const doc = globalScope.document;
     const panelModule = globalScope.TeleICUFloatingPanel;
     if (!panelModule || typeof panelModule.createWorkspacePanel !== "function") {
@@ -498,6 +502,8 @@
     const panel = panelModule.createWorkspacePanel({
       panelId: PANEL_ID,
       onClose: () => setOpen(false, { restoreFocus: true }),
+      onMonthChange,
+      onVisibleRowsChange,
     });
 
     const anchor = doc.createElement("div");
@@ -534,7 +540,7 @@
     function positionPanelNearHeart() {
       const panelEl = panel.element;
       const vp = viewport;
-      const panelWidth = Math.min(640, Math.max(280, vp.width - 32));
+      const panelWidth = Math.min(760, Math.max(280, vp.width - 32));
       const measuredHeight = panelEl.offsetHeight || Math.min(640, vp.height - 96);
 
       // Horizontal alignment: align right edge when heart is on right half.
@@ -792,6 +798,10 @@
             }
           });
         }
+      },
+
+      getSelectedMonth() {
+        return panel.getSelectedMonth();
       },
 
       destroy() {

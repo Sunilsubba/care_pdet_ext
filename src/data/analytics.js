@@ -217,7 +217,12 @@
 
     const searched = query
       ? list.filter((row) => {
-          return [row.patientName, row.gender, row.dischargeReason]
+          return [
+            row.patientName,
+            row.gender,
+            row.diagnosis,
+            row.dischargeReason,
+          ]
             .filter(Boolean)
             .some((field) => String(field).toLowerCase().includes(query));
         })

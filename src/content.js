@@ -31,6 +31,10 @@
   let activeAbort = null;
   let loadedFacilityId = null;
   let loadingFacilityId = null;
+  let loadedApiOrigin = null;
+  let loadedRecords = [];
+  let fetchedDiagnosisEncounters = new Set();
+  let inFlightDiagnosisEncounters = new Set();
   let loadGeneration = 0;
   let isPanelLoading = false;
   let lastStatus = "idle"; // "idle" | "loading" | "connected" | "error"
@@ -61,6 +65,10 @@
     isPanelLoading = false;
     loadingFacilityId = null;
     loadedFacilityId = null;
+    loadedApiOrigin = null;
+    loadedRecords = [];
+    fetchedDiagnosisEncounters = new Set();
+    inFlightDiagnosisEncounters = new Set();
     lastStatus = "idle";
     if (activeAbort) {
       activeAbort.abort();
@@ -123,18 +131,29 @@
       if (requestGen !== loadGeneration) {
         return;
       }
+
+      loadedApiOrigin = result.apiOrigin || null;
+      loadedRecords = Array.isArray(result.records) ? result.records : [];
+      fetchedDiagnosisEncounters = new Set();
+      inFlightDiagnosisEncounters = new Set();
+
       isPanelLoading = false;
       loadingFacilityId = null;
       loadedFacilityId = result.facilityId || currentFacilityId;
       lastStatus = "connected";
       buttonInstance.setPanelStatus({
         status: "connected",
-        records: result.records,
+        records: loadedRecords,
         truncated: result.truncated,
         pendingMappings: result.pendingMappings,
         errorMessage: "",
         loadingMessage: "",
       });
+
+      const selectedMonth = buttonInstance?.getSelectedMonth?.() || null;
+      if (selectedMonth) {
+        enrichDiagnosesForMonth(selectedMonth);
+      }
     } catch (err) {
       if (requestGen !== loadGeneration) {
         return;
@@ -190,11 +209,143 @@
     }
   }
 
+  async function runDiagnosisEnrichment({
+    monthKey = null,
+    encounterIds = null,
+    concurrency = 2,
+  }) {
+    if (
+      lastStatus !== "connected" ||
+      !loadedApiOrigin ||
+      !Array.isArray(loadedRecords) ||
+      loadedRecords.length === 0
+    ) {
+      return;
+    }
+
+    const candidates = new Set();
+    const allowed = encounterIds ? new Set(encounterIds) : null;
+    loadedRecords.forEach((row) => {
+      if (!row || !row.id || !row.patientId || row.diagnosis != null) {
+        return;
+      }
+      if (allowed && !allowed.has(row.id)) {
+        return;
+      }
+      if (
+        fetchedDiagnosisEncounters.has(row.id) ||
+        inFlightDiagnosisEncounters.has(row.id)
+      ) {
+        return;
+      }
+      candidates.add(row.id);
+    });
+
+    if (candidates.size === 0) {
+      return;
+    }
+
+    candidates.forEach((id) => inFlightDiagnosisEncounters.add(id));
+    const requestGen = loadGeneration;
+    try {
+      const enriched = await api.enrichEncountersWithDiagnoses(loadedRecords, {
+        apiOrigin: loadedApiOrigin,
+        monthKey,
+        encounterIds: Array.from(candidates),
+        fetchedEncounterIds: fetchedDiagnosisEncounters,
+        concurrency,
+        getLatestRecords: () => loadedRecords,
+      });
+      if (requestGen !== loadGeneration || lastStatus !== "connected") {
+        return;
+      }
+      if (enriched !== loadedRecords) {
+        loadedRecords = enriched;
+        buttonInstance?.setPanelStatus({
+          status: "connected",
+          records: loadedRecords,
+        });
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return;
+      }
+    } finally {
+      candidates.forEach((id) => inFlightDiagnosisEncounters.delete(id));
+    }
+  }
+
+  function enrichDiagnosesForVisibleRows(rows) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return;
+    }
+    const encounterIds = rows
+      .map((r) => r?.id)
+      .filter((id) => typeof id === "string" && id);
+    if (encounterIds.length === 0) {
+      return;
+    }
+    runDiagnosisEnrichment({ encounterIds, concurrency: 4 });
+  }
+
+  async function enrichDiagnosesForMonth(monthKey) {
+    if (
+      lastStatus !== "connected" ||
+      !loadedApiOrigin ||
+      !Array.isArray(loadedRecords) ||
+      loadedRecords.length === 0
+    ) {
+      return;
+    }
+
+    const analytics = globalScope.TeleICUAnalytics;
+    const CHUNK_SIZE = 8;
+    const monthEncounterIds = [];
+    const seen = new Set();
+
+    loadedRecords.forEach((row) => {
+      if (!row || !row.id || !row.patientId || row.diagnosis != null) {
+        return;
+      }
+      if (monthKey && analytics) {
+        const admInMonth = analytics.toMonthKey(row.admissionDate) === monthKey;
+        const disInMonth = analytics.toMonthKey(row.dischargeDate) === monthKey;
+        if (!admInMonth && !disInMonth) {
+          return;
+        }
+      }
+      if (seen.has(row.id)) {
+        return;
+      }
+      seen.add(row.id);
+      monthEncounterIds.push(row.id);
+    });
+
+    const requestGen = loadGeneration;
+    for (let i = 0; i < monthEncounterIds.length; i += CHUNK_SIZE) {
+      if (requestGen !== loadGeneration || lastStatus !== "connected") {
+        return;
+      }
+      const chunk = monthEncounterIds.slice(i, i + CHUNK_SIZE);
+      await runDiagnosisEnrichment({
+        monthKey,
+        encounterIds: chunk,
+        concurrency: 2,
+      });
+    }
+  }
+
   function ensureButton() {
     if (!buttonInstance) {
       buttonInstance = fabFactory.createFloatingButton({
         onOpen: () => {
           autoLoadEncounters();
+        },
+        onMonthChange: (monthKey) => {
+          enrichDiagnosesForMonth(monthKey);
+        },
+        onVisibleRowsChange: (rows) => {
+          enrichDiagnosesForVisibleRows(rows);
         },
       });
     }

@@ -8,6 +8,9 @@
  */
 
 const ALLOWED_API_PATHS = new Set(["/api/v1/encounter/"]);
+const ALLOWED_API_PATH_PATTERNS = [
+  /^\/api\/v1\/patient\/[^/]+\/diagnosis\/?$/i,
+];
 const ENCOUNTER_PATH_PATTERNS = [
   /^\/facility\/[^/]+\/encounters(?:\/|$)/i,
   /^\/facility\/[^/]+\/patient\/[^/]+\/encounter(?:\/|$)/i,
@@ -87,7 +90,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      if (!ALLOWED_API_PATHS.has(parsedUrl.pathname)) {
+      const isAllowedPath =
+        ALLOWED_API_PATHS.has(parsedUrl.pathname) ||
+        ALLOWED_API_PATH_PATTERNS.some((pattern) =>
+          pattern.test(parsedUrl.pathname)
+        );
+      if (!isAllowedPath) {
         sendResponse({
           ok: false,
           code: "INVALID_PATH",

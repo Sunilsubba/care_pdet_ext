@@ -19,6 +19,8 @@
   const ENCOUNTER_ENDPOINT_PATH = "/api/v1/encounter/";
   const API_PATH_PREFIX = "/api/v1/";
   const API_DISCOVERY_WAIT_MS = 3000;
+  const ENCOUNTER_CONCURRENCY = 4;
+  const DIAGNOSIS_CONCURRENCY = 4;
   let cachedLocaleOrigin = null;
   let cachedLocaleSignature = null;
   let cachedLocaleLabels = null;
@@ -353,6 +355,75 @@
     });
   }
 
+  async function performApiGet(urlString, { signal } = {}) {
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+
+    const token = getActiveSessionToken();
+
+    if (
+      typeof chrome !== "undefined" &&
+      chrome.runtime &&
+      typeof chrome.runtime.sendMessage === "function"
+    ) {
+      const resp = await requestViaBackground(urlString, token);
+      if (signal?.aborted) {
+        throw createAbortError();
+      }
+      if (!resp || (resp.ok === false && resp.status == null)) {
+        throw createApiError(
+          resp?.code || "NETWORK_ERROR",
+          resp?.error || "Could not reach the Care API."
+        );
+      }
+      return {
+        status: resp.status,
+        ok: resp.ok,
+        isJson: resp.isJson,
+        payload: resp.body,
+      };
+    }
+
+    const headers = { Accept: "application/json" };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    let response;
+    try {
+      response = await fetch(urlString, {
+        method: "GET",
+        credentials: "same-origin",
+        headers,
+        signal,
+      });
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        throw err;
+      }
+      throw createApiError("NETWORK_ERROR", "Could not reach the Care API.");
+    }
+
+    const isJson = (response.headers.get("content-type") || "")
+      .toLowerCase()
+      .includes("application/json");
+    let payload = null;
+    if (isJson) {
+      try {
+        payload = await response.json();
+      } catch (_jsonErr) {
+        payload = null;
+      }
+    }
+
+    return {
+      status: response.status,
+      ok: response.ok,
+      isJson,
+      payload,
+    };
+  }
+
   /**
    * Fetches one page of encounters from `/api/v1/encounter/`.
    */
@@ -363,79 +434,18 @@
     offset = 0,
     signal,
   }) {
-    if (signal?.aborted) {
-      throw createAbortError();
-    }
-
     const safeLimit = Math.max(1, Number(limit) || DEFAULT_PAGE_LIMIT);
-    const token = getActiveSessionToken();
-    const endpointPath = globalScope.TeleICUConfig?.encounterApiPath || ENCOUNTER_ENDPOINT_PATH;
+    const endpointPath =
+      globalScope.TeleICUConfig?.encounterApiPath || ENCOUNTER_ENDPOINT_PATH;
     const url = new URL(endpointPath, apiOrigin);
     url.searchParams.set("facility", facilityId);
     url.searchParams.set("limit", String(safeLimit));
     url.searchParams.set("offset", String(offset));
 
-    let status;
-    let ok;
-    let isJson;
-    let payload;
-
-    if (
-      typeof chrome !== "undefined" &&
-      chrome.runtime &&
-      typeof chrome.runtime.sendMessage === "function"
-    ) {
-      const resp = await requestViaBackground(url.toString(), token);
-      if (signal?.aborted) {
-        throw createAbortError();
-      }
-      if (!resp || (resp.ok === false && resp.status == null)) {
-        throw createApiError(
-          resp?.code || "NETWORK_ERROR",
-          resp?.error || "Could not reach the encounters API."
-        );
-      }
-      status = resp.status;
-      ok = resp.ok;
-      isJson = resp.isJson;
-      payload = resp.body;
-    } else {
-      const headers = { Accept: "application/json" };
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-      let response;
-      try {
-        response = await fetch(url.toString(), {
-          method: "GET",
-          credentials: "same-origin",
-          headers,
-          signal,
-        });
-      } catch (err) {
-        if (err && err.name === "AbortError") {
-          throw err;
-        }
-        throw createApiError(
-          "NETWORK_ERROR",
-          "Could not reach the encounters API."
-        );
-      }
-      status = response.status;
-      ok = response.ok;
-      isJson = (response.headers.get("content-type") || "")
-        .toLowerCase()
-        .includes("application/json");
-      if (isJson) {
-        try {
-          payload = await response.json();
-        } catch (_jsonErr) {
-          payload = null;
-        }
-      } else {
-        payload = null;
-      }
-    }
+    const { status, ok, isJson, payload } = await performApiGet(
+      url.toString(),
+      { signal }
+    );
 
     if (status === 401 || status === 403) {
       throw createApiError(
@@ -548,7 +558,6 @@
     }
 
     const collected = [];
-    let offset = 0;
     let totalCount = firstPage.count;
     let truncated = false;
 
@@ -564,38 +573,60 @@
       });
     }
 
-    if (firstPage.results.length > 0 && firstPage.results.length < totalCount) {
-      offset = firstPage.results.length;
-      for (let pageIndex = 1; pageIndex < maxPages; pageIndex += 1) {
-        const page = await fetchEncounterPage({
-          apiOrigin: resolvedOrigin,
-          facilityId,
-          limit,
-          offset,
-          signal,
+    const pageSize = firstPage.results.length;
+    if (pageSize > 0 && pageSize < totalCount) {
+      const totalPagesNeeded = Math.ceil(totalCount / pageSize);
+      const pagesToFetch = Math.min(totalPagesNeeded, maxPages);
+      if (totalPagesNeeded > maxPages) {
+        truncated = true;
+      }
+
+      const offsets = [];
+      for (let pageIndex = 1; pageIndex < pagesToFetch; pageIndex += 1) {
+        offsets.push(pageIndex * pageSize);
+      }
+
+      if (offsets.length > 0) {
+        const pageResults = new Array(offsets.length);
+        let cursor = 0;
+        let loadedCount = collected.length;
+
+        async function pageWorker() {
+          while (cursor < offsets.length) {
+            if (signal?.aborted) {
+              throw createAbortError();
+            }
+            const idx = cursor;
+            cursor += 1;
+            const page = await fetchEncounterPage({
+              apiOrigin: resolvedOrigin,
+              facilityId,
+              limit: pageSize,
+              offset: offsets[idx],
+              signal,
+            });
+            const mapped = page.results
+              .map((item) => mapper.mapEncounterRecord(item, { labelMap }))
+              .filter(Boolean);
+            pageResults[idx] = mapped;
+            loadedCount += mapped.length;
+            if (typeof onProgress === "function") {
+              onProgress({
+                loaded: Math.min(loadedCount, totalCount),
+                total: totalCount,
+              });
+            }
+          }
+        }
+
+        const workerCount = Math.min(ENCOUNTER_CONCURRENCY, offsets.length);
+        await Promise.all(Array.from({ length: workerCount }, () => pageWorker()));
+
+        pageResults.forEach((mapped) => {
+          if (Array.isArray(mapped)) {
+            collected.push(...mapped);
+          }
         });
-
-        totalCount = page.count;
-        const mapped = page.results
-          .map((item) => mapper.mapEncounterRecord(item, { labelMap }))
-          .filter(Boolean);
-        collected.push(...mapped);
-
-        if (typeof onProgress === "function") {
-          onProgress({
-            loaded: collected.length,
-            total: totalCount,
-          });
-        }
-
-        if (page.results.length === 0 || offset + page.results.length >= totalCount) {
-          break;
-        }
-
-        offset += page.results.length;
-        if (pageIndex === maxPages - 1) {
-          truncated = true;
-        }
       }
     }
 
@@ -609,6 +640,205 @@
     };
   }
 
+  /**
+   * Fetches diagnoses for a single patient encounter from
+   * `/api/v1/patient/:id/diagnosis/?category=encounter_diagnosis&encounter=:encounterId`
+   * and returns `{ byEncounter: Map<string, string>, fallbackAll: string | null, failed: boolean }`.
+   */
+  async function fetchPatientDiagnoses({
+    apiOrigin,
+    patientId,
+    encounterId = null,
+    signal,
+  } = {}) {
+    const mapper = globalScope.TeleICUFieldMapping;
+    if (!mapper || !apiOrigin || !patientId) {
+      return { byEncounter: new Map(), fallbackAll: null, failed: false };
+    }
+
+    const url = new URL(
+      `/api/v1/patient/${encodeURIComponent(patientId)}/diagnosis/`,
+      apiOrigin
+    );
+    url.searchParams.set("category", "encounter_diagnosis");
+    if (encounterId) {
+      url.searchParams.set("encounter", encounterId);
+    }
+    url.searchParams.set("limit", "100");
+
+    try {
+      const { ok, isJson, payload } = await performApiGet(url.toString(), {
+        signal,
+      });
+      if (!ok || !isJson || !payload) {
+        return { byEncounter: new Map(), fallbackAll: null, failed: true };
+      }
+
+      const items = Array.isArray(payload.results)
+        ? payload.results
+        : Array.isArray(payload)
+          ? payload
+          : [];
+
+      const grouped = new Map();
+      items.forEach((item) => {
+        if (!item || typeof item !== "object") {
+          return;
+        }
+        const rawEnc =
+          typeof item.encounter === "object" ? item.encounter?.id : item.encounter;
+        const encId =
+          typeof rawEnc === "string" || typeof rawEnc === "number"
+            ? String(rawEnc).trim()
+            : "";
+        if (!encId) {
+          return;
+        }
+        if (!grouped.has(encId)) {
+          grouped.set(encId, []);
+        }
+        grouped.get(encId).push(item);
+      });
+
+      const byEncounter = new Map();
+      grouped.forEach((encItems, encId) => {
+        const formatted = mapper.formatDiagnosisList(encItems);
+        if (formatted) {
+          byEncounter.set(encId, formatted);
+        }
+      });
+
+      const fallbackAll =
+        byEncounter.size === 0 ? mapper.formatDiagnosisList(items) : null;
+
+      return { byEncounter, fallbackAll, failed: false };
+    } catch (err) {
+      if (err && (err.name === "AbortError" || err.code === "EXTENSION_CONTEXT")) {
+        throw err;
+      }
+      return { byEncounter: new Map(), fallbackAll: null, failed: true };
+    }
+  }
+
+  function applyDiagnosisMaps(records, diagnosisByEncounter, fallbackByPatient) {
+    if (!Array.isArray(records) || records.length === 0) {
+      return records || [];
+    }
+    let updated = false;
+    const nextRecords = records.map((row) => {
+      if (!row || row.diagnosis != null) {
+        return row;
+      }
+      const encDiag = row.id ? diagnosisByEncounter.get(row.id) : null;
+      const patDiag = row.patientId ? fallbackByPatient.get(row.patientId) : null;
+      const resolved = encDiag || patDiag || null;
+      if (!resolved) {
+        return row;
+      }
+      updated = true;
+      return { ...row, diagnosis: resolved };
+    });
+
+    return updated ? nextRecords : records;
+  }
+
+  /**
+   * Enriches encounter records with diagnoses from `/api/v1/patient/:id/diagnosis/`
+   * scoped by `encounter=:id` so facility-level encounter permissions succeed.
+   */
+  async function enrichEncountersWithDiagnoses(
+    records,
+    {
+      apiOrigin,
+      monthKey = null,
+      encounterIds = null,
+      fetchedEncounterIds = new Set(),
+      signal,
+      concurrency = DIAGNOSIS_CONCURRENCY,
+      onProgress,
+      getLatestRecords,
+    } = {}
+  ) {
+    const analytics = globalScope.TeleICUAnalytics;
+    if (!Array.isArray(records) || records.length === 0 || !apiOrigin) {
+      return records || [];
+    }
+
+    const allowedEncounterIds = encounterIds ? new Set(encounterIds) : null;
+    const targets = [];
+    const seenEncounters = new Set();
+
+    records.forEach((row) => {
+      if (!row || !row.id || !row.patientId || row.diagnosis != null) {
+        return;
+      }
+      if (allowedEncounterIds && !allowedEncounterIds.has(row.id)) {
+        return;
+      }
+      if (monthKey && analytics) {
+        const admInMonth = analytics.toMonthKey(row.admissionDate) === monthKey;
+        const disInMonth = analytics.toMonthKey(row.dischargeDate) === monthKey;
+        if (!admInMonth && !disInMonth) {
+          return;
+        }
+      }
+      if (
+        fetchedEncounterIds.has(row.id) ||
+        seenEncounters.has(row.id)
+      ) {
+        return;
+      }
+      seenEncounters.add(row.id);
+      targets.push({ encounterId: row.id, patientId: row.patientId });
+    });
+
+    if (targets.length === 0) {
+      return typeof getLatestRecords === "function" ? getLatestRecords() : records;
+    }
+
+    const diagnosisByEncounter = new Map();
+    const fallbackByPatient = new Map();
+    let cursor = 0;
+    let completed = 0;
+    const total = targets.length;
+
+    async function worker() {
+      while (cursor < total) {
+        if (signal?.aborted) {
+          throw createAbortError();
+        }
+        const { encounterId, patientId } = targets[cursor];
+        cursor += 1;
+        const { byEncounter, fallbackAll, failed } = await fetchPatientDiagnoses({
+          apiOrigin,
+          patientId,
+          encounterId,
+          signal,
+        });
+        if (!failed) {
+          fetchedEncounterIds.add(encounterId);
+        }
+        byEncounter.forEach((label, encId) => {
+          diagnosisByEncounter.set(encId, label);
+        });
+        if (!byEncounter.has(encounterId) && fallbackAll) {
+          diagnosisByEncounter.set(encounterId, fallbackAll);
+        }
+        completed += 1;
+        if (typeof onProgress === "function") {
+          onProgress({ loaded: completed, total });
+        }
+      }
+    }
+
+    const workerCount = Math.min(Math.max(1, concurrency), total);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+    const latest =
+      typeof getLatestRecords === "function" ? getLatestRecords() : records;
+    return applyDiagnosisMaps(latest, diagnosisByEncounter, fallbackByPatient);
+  }
+
   globalScope.TeleICUEncounterApi = Object.freeze({
     ENCOUNTER_ENDPOINT_PATH,
     extractFacilityId,
@@ -617,5 +847,7 @@
     discoverApiOrigins,
     fetchEncounterPage,
     fetchAllEncounters,
+    fetchPatientDiagnoses,
+    enrichEncountersWithDiagnoses,
   });
 })(globalThis);

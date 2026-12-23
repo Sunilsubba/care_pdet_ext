@@ -75,6 +75,15 @@
       missingHandling: 'Display "—"; exclude from reason chart',
       status: "VERIFIED",
     }),
+    diagnosis: Object.freeze({
+      apiProperty: "diagnosis / /api/v1/patient/{patient_id}/diagnosis/",
+      dataType: "array | string | undefined",
+      transformation:
+        "Extract unique diagnosis display labels (code.display), excluding refuted/entered_in_error",
+      displayLabel: "Diagnosis",
+      missingHandling: 'Display "—"',
+      status: "VERIFIED",
+    }),
   });
 
   /**
@@ -227,6 +236,79 @@
     return key;
   }
 
+  const EXCLUDED_DIAGNOSIS_VERIFICATION_STATUSES = new Set([
+    "refuted",
+    "entered_in_error",
+    "entered-in-error",
+  ]);
+
+  function extractSingleDiagnosisLabel(item) {
+    if (typeof item === "string") {
+      const trimmed = item.trim();
+      return trimmed || null;
+    }
+    if (!item || typeof item !== "object") {
+      return null;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(item, "category") &&
+      String(item.category || "")
+        .trim()
+        .toLowerCase() !== "encounter_diagnosis"
+    ) {
+      return null;
+    }
+    const verificationStatus =
+      typeof item.verification_status === "string"
+        ? item.verification_status.trim().toLowerCase()
+        : "";
+    if (
+      verificationStatus &&
+      EXCLUDED_DIAGNOSIS_VERIFICATION_STATUSES.has(verificationStatus)
+    ) {
+      return null;
+    }
+
+    const candidates = [
+      item.code?.display,
+      item.code?.code,
+      item.display,
+      item.name,
+      item.diagnosis,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === "string" && candidate.trim()) {
+        return candidate.trim();
+      }
+    }
+    return null;
+  }
+
+  function formatDiagnosisList(items) {
+    if (typeof items === "string") {
+      const trimmed = items.trim();
+      return trimmed || null;
+    }
+    const list = Array.isArray(items) ? items : items ? [items] : [];
+    const seen = new Set();
+    const labels = [];
+
+    list.forEach((item) => {
+      const label = extractSingleDiagnosisLabel(item);
+      if (!label) {
+        return;
+      }
+      const key = label.toLowerCase();
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      labels.push(label);
+    });
+
+    return labels.length > 0 ? labels.join(", ") : null;
+  }
+
   /**
    * Projects one raw `/api/v1/encounter/` item strictly to the approved fields.
    * Never retains phone numbers, addresses, pincodes, care team, or extensions.
@@ -249,15 +331,25 @@
       typeof raw.id === "string" || typeof raw.id === "number"
         ? String(raw.id).trim()
         : "";
+    const rawPatientId =
+      patient && (typeof patient.id === "string" || typeof patient.id === "number")
+        ? String(patient.id).trim()
+        : "";
+
+    const embeddedDiagnosis = formatDiagnosisList(
+      raw.diagnoses ?? raw.diagnosis ?? raw.conditions
+    );
 
     return {
       id: rawId || null,
+      patientId: rawPatientId || null,
       patientName:
         patient && typeof patient.name === "string" && patient.name.trim()
           ? patient.name.trim()
           : null,
       age: computeAge(patient, referenceDate),
       gender: formatGender(patient?.gender),
+      diagnosis: embeddedDiagnosis,
       admissionDate:
         period && typeof period.start === "string" && period.start
           ? period.start
@@ -287,6 +379,7 @@
     computeAge,
     formatGender,
     resolveDischargeLabel,
+    formatDiagnosisList,
     mapEncounterRecord,
     hasPendingFieldMappings,
   });
